@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+<meta name="theme-color" content="#1b2233" />
+<title>AR Lab - Teste seu código</title>
+<style>
+  :root {
+    --bg: #1b2233;
+    --panel: #252f45;
+    --line: #36425c;
+    --text: #e8edf7;
+    --muted: #93a0ba;
+    --accent: #ffb23f;
+    --accent-ink: #2a1a00;
+    --ok: #6ee7a0;
+    --bad: #ff8a8a;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  #app { display: flex; flex-direction: column; height: 100%;
+    padding: env(safe-area-inset-top) 12px calc(env(safe-area-inset-bottom) + 12px); gap: 10px; }
+  header { display: flex; align-items: center; gap: 8px; padding-top: 10px; }
+  header h1 { font-size: 18px; margin: 0; flex: 1; font-weight: 700; letter-spacing: .2px; }
+  select, .btn {
+    background: var(--panel); color: var(--text); border: 1px solid var(--line);
+    border-radius: 10px; padding: 9px 12px; font-size: 14px; font-family: inherit;
+  }
+  .btn:active { background: var(--line); }
+  .tools { display: flex; gap: 8px; flex-wrap: wrap; }
+  .tools .btn { flex: 1; min-width: 74px; text-align: center; }
+  #editor {
+    flex: 1; min-height: 0; width: 100%; resize: none;
+    background: #131a29; color: #dfe8ff; border: 1px solid var(--line); border-radius: 12px;
+    padding: 12px; font: 13px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    tab-size: 2; white-space: pre; overflow: auto; outline: none;
+  }
+  #editor:focus { border-color: var(--accent); }
+  #run {
+    background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 14px;
+    padding: 16px; font-size: 18px; font-weight: 800; font-family: inherit;
+  }
+  #run:active { filter: brightness(.9); }
+  #perm { font-size: 12px; color: var(--muted); line-height: 1.5; min-height: 18px; }
+  #perm b { font-weight: 600; margin-right: 8px; white-space: nowrap; display: inline-block; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); }
+
+  /* Tela de execução */
+  #runner { position: fixed; inset: 0; background: #000; display: none; z-index: 50; }
+  #runner.on { display: block; }
+  #frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #000; }
+  #floating {
+    position: absolute; top: calc(env(safe-area-inset-top) + 8px); right: 8px;
+    display: flex; gap: 6px; z-index: 60;
+  }
+  #floating button {
+    background: rgba(20,26,40,.78); color: #fff; border: 1px solid rgba(255,255,255,.25);
+    border-radius: 999px; padding: 8px 14px; font-size: 13px; font-family: inherit;
+  }
+  #console {
+    position: absolute; left: 0; right: 0; bottom: 0; max-height: 42%; overflow: auto;
+    background: rgba(12,16,26,.88); color: #dfe8ff; z-index: 55; display: none;
+    font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace;
+    padding: 8px 10px calc(env(safe-area-inset-bottom) + 8px); white-space: pre-wrap; word-break: break-word;
+  }
+  #console.on { display: block; }
+  #console .warn { color: #ffd479; } #console .error { color: var(--bad); } #console .info { color: #8fd0ff; }
+  #console:empty::before { content: "Sem mensagens ainda."; color: var(--muted); }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>AR Lab</h1>
+    <select id="lang" aria-label="Linguagem">
+      <option value="html">HTML + JS (AR com câmera)</option>
+      <option value="js">JavaScript (three.js)</option>
+      <option value="python">Python</option>
+      <option value="lua">Lua</option>
+    </select>
+  </header>
+
+  <div class="tools">
+    <button class="btn" id="paste">Colar</button>
+    <button class="btn" id="copy">Copiar</button>
+    <button class="btn" id="example">Exemplo</button>
+    <button class="btn" id="clear">Limpar</button>
+  </div>
+
+  <textarea id="editor" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"
+    placeholder="Cole seu código aqui e toque em Executar"></textarea>
+
+  <div id="perm"></div>
+  <button id="run">Executar</button>
+</div>
+
+<div id="runner">
+  <iframe id="frame" title="Execução"></iframe>
+  <div id="floating">
+    <button id="toggleConsole">Console</button>
+    <button id="stop">Parar</button>
+  </div>
+  <div id="console"></div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var $ = function (id) { return document.getElementById(id); };
+  var editor = $('editor'), langSel = $('lang'), permEl = $('perm');
+  var runner = $('runner'), frame = $('frame'), consoleEl = $('console');
+  var wakeLock = null;
+
+  /* ---------- Exemplos ---------- */
+  var EXAMPLES = {};
+
+  EXAMPLES.html = [
+    "<!DOCTYPE html>",
+    "<html>",
+    "<head>",
+    "<meta charset=\"UTF-8\">",
+    "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
+    "<style>",
+    "body{margin:0;overflow:hidden;background:#000}",
+    "video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}",
+    "canvas{position:fixed;inset:0}",
+    "</style>",
+    "<script type=\"importmap\">{\"imports\":{\"three\":\"https://unpkg.com/three@0.160.0/build/three.module.js\",\"three/addons/\":\"https://unpkg.com/three@0.160.0/examples/jsm/\"}}<\\/script>",
+    "</head>",
+    "<body>",
+    "<video id=\"v\" autoplay playsinline muted></video>",
+    "<script type=\"module\">",
+    "import * as THREE from 'three';",
+    "",
+    "// Câmera traseira como fundo",
+    "const v = document.getElementById('v');",
+    "navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } } })",
+    "  .then(s => { v.srcObject = s; })",
+    "  .catch(e => console.error('Câmera: ' + e.message));",
+    "",
+    "const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });",
+    "renderer.setSize(innerWidth, innerHeight);",
+    "renderer.setPixelRatio(Math.min(devicePixelRatio, 2));",
+    "document.body.appendChild(renderer.domElement);",
+    "",
+    "const scene = new THREE.Scene();",
+    "const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.01, 50);",
+    "scene.add(new THREE.HemisphereLight(0xffffff, 0x444466, 2.5));",
+    "",
+    "const cube = new THREE.Mesh(",
+    "  new THREE.BoxGeometry(0.3, 0.3, 0.3),",
+    "  new THREE.MeshStandardMaterial({ color: 0x2563eb })",
+    ");",
+    "cube.position.set(0, -0.4, -1.5);",
+    "scene.add(cube);",
+    "",
+    "// Giroscópio controla a câmera 3D",
+    "const euler = new THREE.Euler();",
+    "const qFix = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5));",
+    "const qScr = new THREE.Quaternion();",
+    "const zAxis = new THREE.Vector3(0, 0, 1);",
+    "let ori = null;",
+    "addEventListener('deviceorientation', e => { ori = e; });",
+    "",
+    "function updateCamera() {",
+    "  if (!ori || ori.alpha === null) return;",
+    "  const d = THREE.MathUtils.degToRad;",
+    "  const scr = d(screen.orientation ? screen.orientation.angle : 0);",
+    "  euler.set(d(ori.beta), d(ori.alpha), -d(ori.gamma), 'YXZ');",
+    "  camera.quaternion.setFromEuler(euler);",
+    "  camera.quaternion.multiply(qFix);",
+    "  camera.quaternion.multiply(qScr.setFromAxisAngle(zAxis, -scr));",
+    "}",
+    "",
+    "renderer.setAnimationLoop(() => {",
+    "  updateCamera();",
+    "  cube.rotation.y += 0.01;",
+    "  renderer.render(scene, camera);",
+    "});",
+    "console.log('Mova o celular: o cubo fica fixo no espaço.');",
+    "<\\/script>",
+    "</body>",
+    "</html>"
+  ].join('\n');
+
+  EXAMPLES.js = [
+    "import * as THREE from 'three';",
+    '',
+    'const r = new THREE.WebGLRenderer({ antialias: true });',
+    'r.setSize(innerWidth, innerHeight);',
+    'document.body.appendChild(r.domElement);',
+    '',
+    'const s = new THREE.Scene();',
+    'const c = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 100);',
+    'c.position.z = 3;',
+    'const m = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshNormalMaterial());',
+    's.add(m);',
+    '',
+    'r.setAnimationLoop(() => {',
+    '  m.rotation.x += 0.01;',
+    '  m.rotation.y += 0.015;',
+    '  r.render(s, c);',
+    '});',
+    '',
+    "console.log('Cubo girando!');"
+  ].join('\n');
+
+  EXAMPLES.python = [
+    'import sys',
+    "print('Python', sys.version.split()[0])",
+    '',
+    'for i in range(3):',
+    "    print('linha', i, '->', i * i)"
+  ].join('\n');
+
+  EXAMPLES.lua = [
+    'print("Olá do Lua!")',
+    '',
+    'for i = 1, 3 do',
+    '  print("linha", i, "->", i * i)',
+    'end'
+  ].join('\n');
+
+  /* ---------- Código salvo por linguagem ---------- */
+  function storeKey(l) { return 'arlab:code:' + l; }
+  function loadCode(l) {
+    var saved = null;
+    try { saved = localStorage.getItem(storeKey(l)); } catch (e) {}
+    editor.value = saved !== null && saved !== '' ? saved : EXAMPLES[l];
+  }
+  function saveCode() {
+    try { localStorage.setItem(storeKey(langSel.value), editor.value); } catch (e) {}
+  }
+  var lastLang = 'html';
+  try { lastLang = localStorage.getItem('arlab:lang') || 'html'; } catch (e) {}
+  if (!EXAMPLES[lastLang]) lastLang = 'html';
+  langSel.value = lastLang;
+  loadCode(lastLang);
+
+  langSel.addEventListener('change', function () {
+    try { localStorage.setItem('arlab:lang', langSel.value); } catch (e) {}
+    loadCode(langSel.value);
+  });
+  editor.addEventListener('input', saveCode);
+
+  editor.addEventListener('keydown', function (e) {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      var s = editor.selectionStart, en = editor.selectionEnd;
+      editor.value = editor.value.slice(0, s) + '  ' + editor.value.slice(en);
+      editor.selectionStart = editor.selectionEnd = s + 2;
+      saveCode();
+    }
+  });
+
+  /* ---------- Botões de ferramenta ---------- */
+  $('paste').addEventListener('click', async function () {
+    try {
+      var t = await navigator.clipboard.readText();
+      if (t) { editor.value = t; saveCode(); }
+    } catch (e) {
+      editor.focus();
+      setPerm([['bad', 'Colar bloqueado. Segure o dedo no editor e escolha Colar.']]);
+    }
+  });
+  $('copy').addEventListener('click', async function () {
+    try { await navigator.clipboard.writeText(editor.value); setPerm([['ok', 'Código copiado.']]); }
+    catch (e) { editor.select(); }
+  });
+  $('example').addEventListener('click', function () {
+    editor.value = EXAMPLES[langSel.value]; saveCode();
+  });
+  $('clear').addEventListener('click', function () {
+    editor.value = ''; saveCode(); editor.focus();
+  });
+
+  /* ---------- Permissões ---------- */
+  function setPerm(items) {
+    permEl.innerHTML = '';
+    items.forEach(function (it) {
+      var b = document.createElement('b');
+      b.className = it[0];
+      b.textContent = (it[0] === 'ok' ? '✓ ' : '✗ ') + it[1];
+      permEl.appendChild(b);
+    });
+  }
+
+  async function pedirPermissoes() {
+    var out = [];
+    var ok = function (n) { out.push(['ok', n]); };
+    var no = function (n) { out.push(['bad', n]); };
+
+    // Sensores de movimento (iOS exige toque do usuário, por isso vêm primeiro)
+    try {
+      if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+        (await DeviceMotionEvent.requestPermission()) === 'granted' ? ok('Movimento') : no('Movimento');
+      } else ok('Movimento');
+    } catch (e) { no('Movimento'); }
+
+    try {
+      if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+        (await DeviceOrientationEvent.requestPermission()) === 'granted' ? ok('Giroscópio') : no('Giroscópio');
+      } else ok('Giroscópio');
+    } catch (e) { no('Giroscópio'); }
+
+    // Câmera traseira
+    try {
+      var cam = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+      cam.getTracks().forEach(function (t) { t.stop(); });
+      ok('Câmera');
+    } catch (e) { no('Câmera'); }
+
+    // Microfone
+    try {
+      var mic = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      mic.getTracks().forEach(function (t) { t.stop(); });
+      ok('Microfone');
+    } catch (e) { no('Microfone'); }
+
+    // Localização
+    await new Promise(function (res) {
+      if (!navigator.geolocation) { no('Localização'); return res(); }
+      navigator.geolocation.getCurrentPosition(
+        function () { ok('Localização'); res(); },
+        function () { no('Localização'); res(); },
+        { timeout: 4000, maximumAge: 600000 }
+      );
+    });
+
+    // Tela sempre ligada
+    try {
+      if (wakeLock) { try { await wakeLock.release(); } catch (e) {} }
+      wakeLock = await navigator.wakeLock.request('screen');
+      ok('Tela ligada');
+    } catch (e) { /* opcional */ }
+
+    // Suporte a AR
+    try {
+      if (navigator.xr && (await navigator.xr.isSessionSupported('immersive-ar'))) ok('WebXR AR');
+      else out.push(['bad', 'Sem WebXR (use câmera + giroscópio)']);
+    } catch (e) { out.push(['bad', 'Sem WebXR (use câmera + giroscópio)']); }
+
+    return out;
+  }
+
+  /* ---------- Montagem da página a executar ---------- */
+  var CONSOLE_HOOK = '<script>(function(){' +
+    'var send=function(l,a){var t=a.map(function(x){try{return typeof x==="string"?x:(x instanceof Error?(x.stack||x.message):JSON.stringify(x))}catch(e){return String(x)}}).join(" ");' +
+    'parent.postMessage({__arlab:1,level:l,text:t},"*")};' +
+    '["log","warn","error","info"].forEach(function(k){var o=console[k];console[k]=function(){var a=[].slice.call(arguments);send(k,a);o.apply(console,a)}});' +
+    'addEventListener("error",function(e){send("error",[e.message+(e.lineno?" (linha "+e.lineno+")":"")])});' +
+    'addEventListener("unhandledrejection",function(e){send("error",["Promise: "+(e.reason&&e.reason.message||e.reason)])});' +
+    '})();<\/script>';
+
+  var IMPORT_MAP = '<script type="importmap">{"imports":{' +
+    '"three":"https://unpkg.com/three@0.160.0/build/three.module.js",' +
+    '"three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}<\/script>';
+
+  var BASE_HEAD = '<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<style>html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#fff;font-family:system-ui,sans-serif}</style>';
+
+  function noCloseScript(code) { return code.replace(/<\/script/gi, '<\\/script'); }
+
+  function montar(lang, code) {
+    if (lang === 'html') {
+      if (/<head[^>]*>/i.test(code)) return code.replace(/<head[^>]*>/i, function (m) { return m + CONSOLE_HOOK; });
+      return CONSOLE_HOOK + code;
+    }
+    if (lang === 'js') {
+      return '<!DOCTYPE html><html><head>' + BASE_HEAD + CONSOLE_HOOK + IMPORT_MAP + '</head><body>' +
+        '<script type="module">\n' + noCloseScript(code) + '\n<\/script></body></html>';
+    }
+    if (lang === 'python') {
+      var json = JSON.stringify(code).replace(/</g, '\\u003c');
+      return '<!DOCTYPE html><html><head>' + BASE_HEAD + CONSOLE_HOOK +
+        '<script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"><\/script></head><body>' +
+        '<script>(async function(){' +
+        'try{console.info("Carregando Python...");' +
+        'var py=await loadPyodide();' +
+        'py.setStdout({batched:function(s){console.log(s)}});' +
+        'py.setStderr({batched:function(s){console.error(s)}});' +
+        'var code=' + json + ';' +
+        'await py.loadPackagesFromImports(code);' +
+        'await py.runPythonAsync(code);' +
+        'console.info("Terminou.");' +
+        '}catch(e){console.error(e.message||String(e))}})();<\/script></body></html>';
+    }
+    if (lang === 'lua') {
+      return '<!DOCTYPE html><html><head>' + BASE_HEAD + CONSOLE_HOOK +
+        '<script src="https://cdn.jsdelivr.net/npm/fengari-web@0.1.4/dist/fengari-web.js"><\/script></head><body>' +
+        '<script type="application/lua">\n' + noCloseScript(code) + '\n<\/script></body></html>';
+    }
+    return code;
+  }
+
+  /* ---------- Console ---------- */
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (!d || !d.__arlab) return;
+    var line = document.createElement('div');
+    line.className = d.level;
+    line.textContent = d.text;
+    consoleEl.appendChild(line);
+    consoleEl.scrollTop = consoleEl.scrollHeight;
+    if (d.level === 'error') consoleEl.classList.add('on');
+  });
+
+  $('toggleConsole').addEventListener('click', function () { consoleEl.classList.toggle('on'); });
+
+  /* ---------- Executar / Parar ---------- */
+  var ALLOW = 'camera *; microphone *; geolocation *; accelerometer *; gyroscope *; magnetometer *; ' +
+    'xr-spatial-tracking *; fullscreen *; autoplay *; clipboard-read *; clipboard-write *; ' +
+    'display-capture *; midi *; picture-in-picture *; screen-wake-lock *; web-share *';
+
+  $('run').addEventListener('click', async function () {
+    var btn = $('run');
+    var code = editor.value;
+    if (!code.trim()) { setPerm([['bad', 'Cole um código primeiro.']]); return; }
+    saveCode();
+
+    btn.disabled = true;
+    btn.textContent = 'Pedindo permissões...';
+    var res = [];
+    try { res = await pedirPermissoes(); } catch (e) {}
+    setPerm(res);
+    btn.disabled = false;
+    btn.textContent = 'Executar';
+
+    var lang = langSel.value;
+    consoleEl.innerHTML = '';
+    consoleEl.classList.toggle('on', lang === 'python' || lang === 'lua');
+
+    frame.setAttribute('allow', ALLOW);
+    frame.setAttribute('allowfullscreen', '');
+    frame.srcdoc = montar(lang, code);
+    runner.classList.add('on');
+
+    try {
+      if (runner.requestFullscreen) await runner.requestFullscreen({ navigationUI: 'hide' });
+    } catch (e) { /* tela cheia é opcional */ }
+  });
+
+  async function parar() {
+    frame.srcdoc = '<!DOCTYPE html><html><body style="background:#000"></body></html>';
+    runner.classList.remove('on');
+    consoleEl.classList.remove('on');
+    try { if (document.fullscreenElement) await document.exitFullscreen(); } catch (e) {}
+    try { if (wakeLock) { await wakeLock.release(); wakeLock = null; } } catch (e) {}
+  }
+  $('stop').addEventListener('click', parar);
+
+  document.addEventListener('visibilitychange', async function () {
+    if (document.visibilityState === 'visible' && runner.classList.contains('on') && !wakeLock) {
+      try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+    }
+  });
+
+  if (location.protocol !== 'https:' && location.hostname !== 'localhost') {
+    setPerm([['bad', 'Abra por HTTPS (GitHub Pages) para câmera e AR funcionarem.']]);
+  }
+})();
+</script>
+</body>
+</html>
